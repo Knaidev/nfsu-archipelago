@@ -77,6 +77,25 @@ class AddressMap:
     #: Listed here: the game indices that have no event. Found from the event records in RAM.
     event_index_gaps: Tuple[int, ...] = ()
 
+    # ---------------------------------------------------------------- event records (Shuffle Tracks)
+    #: u32[256] – pointer table to the event records, indexed by the game's event index. Record +0x00 is its id
+    #: (= the index). NTSC-U: 0x004E9798, found in a RAM snapshot (tools/research/dump_event_records.py): entry n
+    #: points at the record with id n (116 records), and code reads it at 0x00314D48, 0x00314F24 and 0x0031512C.
+    #: Same table and record addresses in 28 snapshots from three days (after boot, map, car lot). In 14
+    #: snapshots taken in a race or on its results screen the table is all 0: the records only exist in the frontend.
+    #: The records lie on the heap, 0x140 bytes apart on the PS2 (0x14C on the PC); the client only uses the table.
+    #: The game takes the stages from the record when an event starts (found in code, NTSC-U): 0x00316248 sets the
+    #: event status to 3 and calls 0x00317B58 (ConstructFERaceEvent in the GameCube symbols), which reads the count
+    #: (+0x98) and adds each stage (+0x78) to the race with 0x00318680 (AddTrack). So the client writes the stages
+    #: while the map is shown, and again after every race (the game builds the records again). Seen in game: the map
+    #: preview and the race of a shuffled event use the written track.
+    event_records: Optional[int] = None
+    #: Offset of the stages in a record: 8 x (u16 track id, u8 laps, u8 reverse). Same layout as the PC records
+    #: (Nikki library, GCareerRace); matches the vanilla tracks of every event in data/event_records.py.
+    event_record_stages: int = 0x78
+    #: Offset of the i32 stage count in a record.
+    event_record_stage_count: int = 0x98
+
     # ---------------------------------------------------------------- shop unlock patch
     #: The shop asks IsPartUnlocked(category, level) (NTSC-U 0x00316BA0): it searches the event whose reward list
     #: contains (category, level) and returns "that event is won". The patch replaces that last step with a byte
@@ -218,6 +237,7 @@ ADDRESSES: Dict[str, AddressMap] = {
             (0x00316804, 0xFFB20020, 0x00000000),   # sd s2, 32(sp)      ->  nop (delay slot)
         ),
         event_index_gaps=(85,),
+        event_records=0x004E9798,
         # In 0x00316BA0, after the matching event record was found (s1 = career 0x004AC698, s2 = level,
         # s3 = category): "return Status[event] == 2" -> "return table[category*4 + level - 1]".
         bank_reward_patch=(

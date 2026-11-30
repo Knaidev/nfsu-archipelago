@@ -1241,6 +1241,146 @@ class TestPlaceholders(ClientTestBase):
         self.assertIn(addresses_mod.SERIAL_NTSC_U, self._old_addresses)
 
 
+class TestShuffleTracks(ClientTestBase):
+    """Shuffle Tracks: stages written into the event records through the pointer table."""
+    TABLE = 0x8000
+    RECORDS = 0x8400
+    STRIDE = 0xA0          # the client only reads up to +0x9C (0x140 in the game)
+
+    def setUp(self) -> None:
+        super().setUp()
+        import dataclasses
+        from ..data.event_records import VANILLA_STAGES
+        interface_mod.ADDRESSES[TEST_SERIAL] = dataclasses.replace(
+            MAP, event_records=self.TABLE, event_index_gaps=(85,))
+        self.game.disconnect()
+        self.assertTrue(self.game.connect())
+        self.vanilla = VANILLA_STAGES
+        for n, stages in VANILLA_STAGES.items():
+            index = n + (1 if n >= 85 else 0)
+            rec = self.RECORDS + index * self.STRIDE
+            self.server.u32(self.TABLE + 4 * index, rec)
+            self.server.u32(rec, index)
+            self.server.u32(rec + 0x98, len(stages))
+            self.set_stages(n, stages)
+        from random import Random
+        from .. import tracks
+        self.target = tracks.shuffle_tracks(Random(1))
+        self.other_seed = tracks.shuffle_tracks(Random(2))
+        self.now = [100.0]
+
+    def record(self, n: int) -> int:
+        return self.RECORDS + (n + (1 if n >= 85 else 0)) * self.STRIDE
+
+    def set_stages(self, n, stages) -> None:
+        for i, (track, laps, reverse) in enumerate(stages):
+            struct.pack_into("<HBB", self.server.mem, self.record(n) + 0x78 + 4 * i, track, laps, reverse)
+
+    def stages(self, n):
+        count = self.server.u32(self.record(n) + 0x98)
+        return tuple(struct.unpack_from("<HBB", self.server.mem, self.record(n) + 0x78 + 4 * i) for i in range(count))
+
+    def all_stages(self):
+        return {n: self.stages(n) for n in self.vanilla}
+
+    def sync(self, track_stages):
+        return GameSync(self.game, Settings(track_stages=track_stages), clock=lambda: self.now[0])
+
+    def test_target_values_written(self):
+        with self.assertLogs("NFSU", level="INFO") as logs:
+            self.sync(self.target).tick([], set())
+        self.assertIn("track shuffle active – 104 events race on other tracks", "\n".join(logs.output))
+        for n in self.vanilla:
+            self.assertEqual(self.stages(n), self.target.get(n, self.vanilla[n]), n)
+        self.assertEqual(self.stages(90), self.target[90], "wiki #90 is game index 91")
+        self.assertEqual(self.server.u32(self.record(20) + 0x98), 4, "the stage count stays")
+
+    def test_foreign_values_are_untouched(self):
+        self.set_stages(1, ((1003, 9, 0),))               # 9 laps: not vanilla, not a shuffle
+        sync = self.sync(self.target)
+        with self.assertLogs("NFSU", level="WARNING") as logs:
+            sync.tick([], set())
+        self.assertEqual(self.stages(1), ((1003, 9, 0),))
+        self.assertEqual(self.stages(2), self.target[2])
+        self.now[0] += 2
+        with self.assertNoLogs("NFSU", level="WARNING"):
+            sync.tick([], set())
+        self.assertEqual(len([line for line in logs.output if "#1 " in line]), 1, "warned once")
+
+    def test_nothing_written_in_a_race(self):
+        self.server.u32(MAP.race_active, 1)
+        sync = self.sync(self.target)
+        sync.tick([], set())
+        self.assertEqual(self.all_stages(), dict(self.vanilla))
+        self.server.u32(MAP.race_active, 0)                 # back on the map
+        sync.tick([], set())
+        self.assertEqual(self.stages(1), self.target[1])
+
+    def test_records_rewritten_when_they_come_back_vanilla(self):
+        sync = self.sync(self.target)
+        sync.tick([], set())
+        self.set_stages(1, self.vanilla[1])
+        sync.tick([], set())
+        self.assertEqual(self.stages(1), self.vanilla[1], "checked about once a second")
+        self.now[0] += 1.5
+        sync.tick([], set())
+        self.assertEqual(self.stages(1), self.target[1])
+
+    def test_no_records_while_the_table_is_empty(self):
+        self.server.mem[self.TABLE:self.TABLE + 0x400] = bytes(0x400)    # the game clears it in races
+        self.sync(self.target).tick([], set())
+        self.assertEqual(self.all_stages(), dict(self.vanilla))
+
+    def test_no_double_shuffle_after_a_client_restart(self):
+        self.sync(self.target).tick([], set())
+        requests = self.server.requests
+        self.sync(self.target).tick([], set())            # new client session, same seed
+        self.assertEqual(self.all_stages(), {n: self.target.get(n, s) for n, s in self.vanilla.items()})
+        self.assertGreater(self.server.requests, requests)
+
+    def test_shuffle_of_another_seed_is_replaced(self):
+        self.sync(self.other_seed).tick([], set())
+        self.sync(self.target).tick([], set())
+        self.assertEqual(self.stages(1), self.target[1])
+
+    def test_without_shuffle_another_seeds_tracks_go_back_to_vanilla(self):
+        self.sync(self.target).tick([], set())
+        self.set_stages(2, ((1102, 7, 0),))               # unknown values: left alone
+        with self.assertLogs("NFSU", level="INFO"):
+            self.sync(None).tick([], set())
+        expected = dict(self.vanilla)
+        expected[2] = ((1102, 7, 0),)
+        self.assertEqual(self.all_stages(), expected)
+
+    def test_old_slot_data_without_the_key(self):
+        settings = Settings.from_slot_data({"goal": 0})
+        self.assertIsNone(settings.track_stages)
+        sync = GameSync(self.game, settings, clock=lambda: self.now[0])
+        sync.tick([], set())
+        self.assertEqual(self.all_stages(), dict(self.vanilla))
+        requests = self.server.requests
+        self.now[0] += 5
+        sync.tick([], set())
+        sync_requests = self.server.requests - requests
+        self.server.u32(MAP.race_active, 1)
+        sync.tick([], set())
+        self.server.u32(MAP.race_active, 0)
+        requests = self.server.requests
+        sync.tick([], set())
+        self.assertGreater(self.server.requests - requests, sync_requests, "checked again after a race")
+
+    def test_slot_data(self):
+        from .. import tracks
+        data = tracks.slot_data(self.target)
+        self.assertEqual(Settings.from_slot_data({"track_stages": data}).track_stages, self.target)
+        self.assertIsNone(Settings.from_slot_data({"track_stages": None}).track_stages)
+        data["1"] = [[1003, 2, 0], [1004, 2, 0]]           # two stages for a one-stage event
+        with self.assertLogs("NFSU", level="WARNING"):
+            stages = Settings.from_slot_data({"track_stages": data}).track_stages
+        self.assertNotIn(1, stages)
+        self.assertEqual(len(stages), len(self.target) - 1)
+
+
 class TestClientModules(unittest.TestCase):
     def test_context_and_component_import(self):
         from ..client import context

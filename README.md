@@ -26,6 +26,8 @@ NTSC-U `SLUS-20811`). Race rewards become checks, and parts, cars and Bank come 
   items (with *Large Bank Bonuses* and *Early Bank Bonuses* to tune it).
 - **Death Link** (optional): losing a race sends a death; a received death blows your engine ("Blown Engine").
   Tournaments count as a whole: a lost round sends nothing, losing or leaving the tournament does.
+- **Shuffle Tracks** (optional): every event races on other tracks of its race type. Laps, opponents, Bank and
+  rewards stay with the event; time trials, the prologue and the epilogue keep their tracks.
 - **First car:** with a random start car any car can be the first one – or, with *random_shitbox*, one of the five
   weakest cars; the client makes sure you can buy it.
 - **Crash-safe:** parts, cars, events and checks come back from the server, and the Bank count lives in your
@@ -67,6 +69,8 @@ open it and click *AP*: it shows all 111 events (checks done, events you can ent
   popup says "No Archipelago item here.".
 - Death Link for a lost tournament is sent when you return to the race map; "Restart Tournament" on the results
   screen sends none.
+- Shuffle Tracks is new: a race on a shuffled drift track was tested in game, and the client wrote the tracks of
+  all events. Knockouts and tournaments on shuffled tracks were not raced yet.
 - Only one program can use PINE at a time. A savestate made while the client runs contains its in-memory patches.
 
 More in the [setup guide](worlds/nfsu/docs/setup_en.md#known-limitations).

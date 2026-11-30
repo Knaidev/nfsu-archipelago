@@ -139,3 +139,7 @@ class TestNoEarlyBankWithVanillaBank(NFSUTestBase):
     def test_option_is_ignored(self):
         from ..items import EARLY_BANK_ITEM
         self.assertNotIn(EARLY_BANK_ITEM, [i.name for i in self.multiworld.itempool if i.player == self.player])
+
+
+class TestShuffleTracksRandomCarNoPacks(NFSUTestBase):
+    options = {"shuffle_tracks": True, "starting_car": "random_car", "event_packs": False}

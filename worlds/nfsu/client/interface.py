@@ -6,15 +6,18 @@ NotMapped is raised and the caller skips that feature. When addresses are found,
 """
 import logging
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ..data.addresses import ADDRESSES, CAR_HASH_ORDER, PINK_PAINT_ID, AddressMap, string_hash
+from ..data.event_records import Stage
 from ..data.parts import PERFORMANCE
 from .pine import Pine
 
 logger = logging.getLogger("NFSU")
 
 EVENT_NUMBERS = range(0, 113)
+RAM_SIZE = 0x02000000          # 32 MiB EE RAM
+MAX_STAGES = 8                 # stages per event record
 
 
 def banner_text(text: str, max_chars: int) -> bytes:
@@ -267,6 +270,43 @@ class NFSUInterface:
             value = a.event_status_available if n in open_set else a.event_status_locked
             writes.append((self._event_entry(n) + a.event_status_offset, 1, value))
         self.pine.batch_write(writes)
+
+    # event records (Shuffle Tracks)
+    def _event_records(self, numbers: List[int]) -> Dict[int, int]:
+        """Record address per event number. Events without a record are left out: the pointer table is empty
+        while a race is loaded."""
+        table = self._a("event_records")
+        pointers = self.pine.batch_read([(table + 4 * self.game_index(n), 4) for n in numbers])
+        return {n: p for n, p in zip(numbers, pointers) if self.addr.heap_pointer_min <= p < RAM_SIZE}
+
+    def read_event_stages(self, numbers: Iterable[int]) -> Dict[int, Tuple[Stage, ...]]:
+        """Stages (track id, laps, reverse) of the events as the game has them now. Leaves out events without a
+        record, and records whose id is not the event's game index or whose stage count makes no sense."""
+        a = self.addr
+        records = self._event_records(list(numbers))
+        reads = []
+        for rec in records.values():
+            reads += [(rec, 4), (rec + a.event_record_stage_count, 4)]
+            reads += [(rec + a.event_record_stages + 4 * i, 4) for i in range(MAX_STAGES)]
+        values = self.pine.batch_read(reads)
+        result = {}
+        for i, n in enumerate(records):
+            record_id, count, *words = values[i * (2 + MAX_STAGES):(i + 1) * (2 + MAX_STAGES)]
+            if record_id == self.game_index(n) and 0 < count <= MAX_STAGES:
+                result[n] = tuple((w & 0xFFFF, (w >> 16) & 0xFF, w >> 24) for w in words[:count])
+        return result
+
+    def write_event_stages(self, stages: Mapping[int, Sequence[Stage]]) -> None:
+        """Writes the stages (track id, laps, reverse) of the events. Only the stages: the stage count stays,
+        so give as many stages as the event has. Events without a record are skipped."""
+        a = self.addr
+        records = self._event_records(list(stages))
+        writes = []
+        for n, rec in records.items():
+            for i, (track, laps, reverse) in enumerate(stages[n][:MAX_STAGES]):
+                writes.append((rec + a.event_record_stages + 4 * i, 4, track | laps << 16 | reverse << 24))
+        if writes:
+            self.pine.batch_write(writes)
 
     # car unlock patch
     def car_list_matches(self) -> bool:

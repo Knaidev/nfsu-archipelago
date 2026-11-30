@@ -109,6 +109,14 @@ class EarlyLevel1Parts(DefaultOnToggle):
     display_name = "Early Level 1 Parts"
 
 
+class ShuffleTracks(Toggle):
+    """Every career event races on other tracks of its race type, in directions that type uses in vanilla.
+    Only the track and its direction change: laps, opponents, Bank and rewards stay with the event.
+    Time trials keep their tracks (their time limits only fit them), and so do the prologue and the epilogue.
+    No event races the same track twice."""
+    display_name = "Shuffle Tracks"
+
+
 class LocalKeyItems(Toggle):
     """Keep the finale item ("Finale: #111") and "Samantha's Big Tease" in your own game."""
     display_name = "Local Key Items"
@@ -249,6 +257,7 @@ class NFSUOptions(PerGameCommonOptions):
     logic_strictness: LogicStrictness
     event_packs: EventPacks
     starting_event_packs: StartingEventPacks
+    shuffle_tracks: ShuffleTracks
     star_gates: StarGates
     star_gate_scale: StarGateScale
     early_level_1_parts: EarlyLevel1Parts
@@ -284,8 +293,8 @@ def option_value(options: NFSUOptions, name: str) -> Any:
 
 OPTION_GROUPS = [
     OptionGroup("Goal and Scope", [Goal, RacesForGoal, TimeTrialsRequired, ExcludedRaceTypes]),
-    OptionGroup("Logic", [EventPacks, StartingEventPacks, LogicStrictness, StarGates, StarGateScale,
-                          EarlyLevel1Parts, LocalKeyItems]),
+    OptionGroup("Logic", [EventPacks, StartingEventPacks, ShuffleTracks, LogicStrictness, StarGates,
+                          StarGateScale, EarlyLevel1Parts, LocalKeyItems]),
     OptionGroup("Items and Economy", [CarsAsItems, StartingCar, StartingBank, BankMultiplier,
                                       VanillaBankRewards, LargeBankBonuses,
                                       EarlyBankBonuses]),

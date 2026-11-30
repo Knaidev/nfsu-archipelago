@@ -1,9 +1,10 @@
 import logging
-from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set
+from typing import Any, ClassVar, Dict, FrozenSet, List, Mapping, Optional, Set, Tuple
 
 from worlds.AutoWorld import World
 
-from . import items, locations, packs, regions, rules
+from . import items, locations, packs, regions, rules, tracks
+from .data.event_records import Stage
 from .data.events import EVENTS_BY_NUMBER
 from .data.parts import PERFORMANCE
 from .logic import star_gate
@@ -34,6 +35,7 @@ class NFSUWorld(World):
     packs: List[List[int]]          # event numbers per Event Pack (index 0 = "Event Pack 1")
     pack_items: List[str]
     starting_packs: Set[str]
+    track_stages: Dict[int, Tuple[Stage, ...]]   # Shuffle Tracks: new stages per event number
     MIN_PACK_ROOM: ClassVar[int] = 10
     SPHERE_ONE_MARGIN: ClassVar[int] = 4
 
@@ -62,6 +64,9 @@ class NFSUWorld(World):
         if opts.early_level_1_parts:
             for cat in PERFORMANCE:
                 self.multiworld.early_items[self.player][items.progressive_name(cat.name)] = 1
+
+        # Last, so the option does not change the rest of the seed.
+        self.track_stages = tracks.shuffle_tracks(self.random) if opts.shuffle_tracks else {}
 
     def _open_checks(self, excluded: FrozenSet[str]) -> int:
         return (sum(len(locations.base_check_names(e)) for e in locations.CHECK_EVENTS
@@ -161,5 +166,6 @@ class NFSUWorld(World):
         data["star_gate_by_tier"] = {str(t): star_gate(self, t) for t in range(1, 6)}
         data["starting_car"] = self.starting_car
         data["event_packs"] = {name: pack for name, pack in zip(self.pack_items, self.packs)} if self.packs else None
+        data["track_stages"] = tracks.slot_data(self.track_stages) if self.track_stages else None
         data["world_version"] = "0.4.3"
         return data

@@ -45,6 +45,14 @@ received so far – with fewer upgrades you will usually not win it, even if the
 pinned first, then events you can enter, then tournaments that still need stars. Won events free their slot.
 Use `/nfsu events` to see all unlocked events and `/nfsu pin <number>` to put one on the map.
 
+**Shuffle Tracks** (option, off by default): every event races on other tracks of its race type. Only the track
+and its direction change; laps, opponents, Bank and rewards stay with the event. No event races the same track
+twice, and each race type only uses the tracks and directions it uses in the original game: knockouts stay on
+knockout tracks, drift tracks never run in reverse. Time trials, the prologue and the epilogue keep their
+tracks. The race map preview shows the new track. Event names and course rewards (e.g. "Circuit: Atlantica")
+still name the original track. The client sets the tracks while it runs; without it, events race on their
+original tracks.
+
 ## What is the goal?
 
 By default you win the finale, **"Wrath of Eddie"** (the game numbers it #112; this project and the item

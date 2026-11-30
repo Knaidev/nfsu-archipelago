@@ -27,10 +27,12 @@ from ..data.parts import PERFORMANCE, VISUAL
 from ..logic import full_stars, reputation_from
 from ..items import (BANK_VALUES, TIME_TRIAL_ITEMS, FINALE_ITEM, KEY_ITEM, UNIQUE_ITEM_NAMES, VISUAL_ITEM_LEVELS, car_item_name,
                      progressive_name)
+from ..data.event_records import VANILLA_STAGES, Stage
 from ..data.events import CAREER_EVENTS
 from ..locations import EVENT_CHECK_IDS, tier_of
 from ..options import TRAPS
 from ..packs import START_EVENTS
+from .. import tracks
 from .interface import NFSUInterface, NotMapped, RaceResult
 
 logger = logging.getLogger("NFSU")
@@ -56,6 +58,7 @@ TOURNAMENT_ROUND = " (tournament round – no Death Link, the tournament counts 
 BANK_TAX_PERCENT = 10
 SLOWDOWN_SCALE = 0.6
 RACE_TRAPS = ("Nitro Drain Trap", "Grip Loss Trap", "Power Cut Trap", "Style Crash Trap", "HUD Blackout Trap")
+TRACK_SYNC_SECONDS = 1.0         # Shuffle Tracks: how often the event records are checked
 INSTANT_TRAPS = ("Bank Tax Trap", "Pink Paint Trap")
 assert set(RACE_TRAPS) | set(INSTANT_TRAPS) == set(TRAPS)
 
@@ -79,6 +82,8 @@ class Settings:
     starting_car: Optional[str] = None
     #: "Event Pack N" -> event numbers (None: events are no items, tiers open by stars as in 0.1)
     event_packs: Optional[Dict[str, List[int]]] = None
+    #: Shuffle Tracks: event number -> stages (track id, laps, reverse). None: vanilla tracks (also older seeds).
+    track_stages: Optional[Dict[int, Tuple[Stage, ...]]] = None
 
     @classmethod
     def from_slot_data(cls, data: Mapping[str, Any]) -> "Settings":
@@ -101,6 +106,14 @@ class Settings:
                 logger.warning("NFSU: the seed lists unknown events %s – ignored. Was it generated with another "
                                "apworld version?", unknown)
             s.event_packs = {k: [n for n in events if n in EVENTS_BY_NUMBER] for k, events in packs.items()}
+        if data.get("track_stages"):
+            stages = {int(n): tuple((int(t), int(laps), int(rev)) for t, laps, rev in v)
+                      for n, v in data["track_stages"].items()}
+            bad = sorted(n for n, v in stages.items() if not tracks.is_shuffle_of(n, v))
+            if bad:
+                logger.warning("NFSU: the seed has tracks this client does not know for events %s – they keep "
+                               "their tracks. Was it generated with another apworld version?", bad)
+            s.track_stages = {n: v for n, v in stages.items() if n not in bad}
         return s
 
 
@@ -492,6 +505,7 @@ class GameSync:
                  clock: Callable[[], float] = time.monotonic, counter_store: Optional["CounterStore"] = None) -> None:
         self.game = game
         self.s = settings
+        self.clock = clock
         self.counter_store = counter_store
         self.counter_ahead_logged = False
         self.waiting_for_career_logged = False
@@ -530,6 +544,10 @@ class GameSync:
         self.pinned: List[int] = []                  # /nfsu pin: events that get a race map slot first
         self.packs_seen: Optional[Set[str]] = None
         self.trials_seen: Optional[Set[str]] = None
+        self.tracks_checked_at: Optional[float] = None   # Shuffle Tracks: last check of the event records
+        self.tracks_clean = False      # no shuffle: the records were vanilla since the last race
+        self.tracks_logged = False
+        self.tracks_warned: Set[int] = set()
 
     # Calls `fn`; a NotMapped address disables the feature for this tick and is reported once.
     def run(self, feature: str, fn: Callable, *args):
@@ -625,6 +643,7 @@ class GameSync:
             self._judge_result(racing, out)
             self._judge_blown_engine(racing, out)
             self._end_forced_heat(racing)
+            self._sync_tracks(racing)
         if self.death_pending and racing is False:
             self.death_pending = False
             out.messages.append("Death Link received outside a race – ignored.")
@@ -775,6 +794,46 @@ class GameSync:
         if self.death.should_send(RaceResult(False), False):
             return "lost a tournament"
         return None
+
+    def _sync_tracks(self, racing: bool) -> None:
+        """Shuffle Tracks: writes the seed's stages into the event records, about once a second while no race is
+        loaded (the records only exist in the frontend). An event is only written if its record holds the vanilla
+        stages or a shuffle (from this or another seed). Anything else is not ours and stays untouched.
+        Without a shuffle in this seed, a shuffle left in memory by another seed is set back to vanilla."""
+        if racing:
+            self.tracks_clean = False
+            return
+        target = self.s.track_stages or {}
+        now = self.clock()
+        if (not target and self.tracks_clean) or (
+                self.tracks_checked_at is not None and now - self.tracks_checked_at < TRACK_SYNC_SECONDS):
+            return
+        self.tracks_checked_at = now
+        numbers = sorted(target) if target else tracks.shuffled_events()
+        current = self.run("Shuffle Tracks", self.game.read_event_stages, numbers)
+        if not current:
+            return     # not mapped, or no records (loading)
+        writes = {}
+        for n, stages in current.items():
+            want = target.get(n, VANILLA_STAGES[n])
+            if stages == want:
+                continue
+            if stages == VANILLA_STAGES[n] or tracks.is_shuffle_of(n, stages):
+                writes[n] = want
+            elif target and n not in self.tracks_warned:
+                self.tracks_warned.add(n)
+                logger.warning("NFSU: event #%d has tracks the client does not know in game memory (%s) – "
+                               "Shuffle Tracks leaves it alone.", n, stages)
+        if writes:
+            self.run("Shuffle Tracks", self.game.write_event_stages, writes)
+        if target and not self.tracks_logged:
+            self.tracks_logged = True
+            logger.info("NFSU: track shuffle active – %d events race on other tracks.", len(target))
+        if not target:
+            if writes:
+                logger.info("NFSU: set the tracks of %d events back to vanilla (left by a seed with Shuffle Tracks).",
+                            len(writes))
+            self.tracks_clean = len(current) == len(numbers)
 
     def _sync_bank_reward_patch(self) -> None:
         """vanilla_bank_rewards off: the game pays no Bank for event wins (code patch); on: original code."""
