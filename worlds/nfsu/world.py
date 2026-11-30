@@ -167,5 +167,5 @@ class NFSUWorld(World):
         data["starting_car"] = self.starting_car
         data["event_packs"] = {name: pack for name, pack in zip(self.pack_items, self.packs)} if self.packs else None
         data["track_stages"] = tracks.slot_data(self.track_stages) if self.track_stages else None
-        data["world_version"] = "0.4.3"
+        data["world_version"] = "0.5.0"
         return data
